@@ -781,6 +781,10 @@ pub struct App {
     /// positioned itself at all for this track.
     pub lyrics_line_shown: Option<Option<usize>>,
     pub show_devices: bool,
+    pub show_pitch_tempo: bool,
+    pub pitch_tempo: crate::pitch_tempo::Shared,
+    pub pitch_memory: crate::pitch_memory::SharedMemory,
+    last_pitch_memory_save: Instant,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
     volume_before_mute: Option<u8>,
@@ -1248,13 +1252,21 @@ impl App {
             Ok(proxy) => proxy,
             Err(error) => crate::settings::ProxyConfig::Invalid(error),
         };
-        let engine_config = engine_config(
+        let pitch_tempo = crate::pitch_tempo::shared();
+        let pitch_memory =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::pitch_memory::Memory::load(
+                &dirs.pitch_memory_file(),
+                std::sync::Arc::clone(&pitch_tempo),
+            )));
+        let mut engine_config = engine_config(
             &dirs,
             &settings,
             applied_proxy.clone(),
             std::sync::Arc::clone(&tap),
             std::sync::Arc::clone(&eq),
         );
+        engine_config.pitch_tempo = std::sync::Arc::clone(&pitch_tempo);
+        engine_config.pitch_memory = Some(std::sync::Arc::clone(&pitch_memory));
         let backend = Backend::spawn(
             dirs.clone(),
             engine_config,
@@ -1533,6 +1545,10 @@ impl App {
             lyrics_following: true,
             lyrics_line_shown: None,
             show_devices: false,
+            show_pitch_tempo: false,
+            pitch_tempo,
+            pitch_memory,
+            last_pitch_memory_save: Instant::now(),
             toasts: Vec::new(),
             actions: Vec::new(),
             volume_before_mute: None,
@@ -2527,6 +2543,11 @@ impl App {
     fn now_playing_live(&self) -> Option<NowPlaying> {
         if self.local.is_active() && self.local_transfer_sequence != Some(self.local.track_sequence)
         {
+            let speed = self
+                .pitch_tempo
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .speed;
             let track = self.local.track.as_ref()?;
             let cached = track
                 .uri
@@ -2570,14 +2591,15 @@ impl App {
                 position_ms: match self.pending_local_position {
                     Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => {
                         if self.local.playback == Playback::Playing {
-                            let elapsed = at.elapsed().as_millis() as u32;
+                            let elapsed =
+                                (at.elapsed().as_secs_f64() * f64::from(speed) * 10.0) as u32;
                             let limit = track.duration_ms.max(position);
                             position.saturating_add(elapsed).min(limit)
                         } else {
                             position
                         }
                     }
-                    _ => self.local.position_now(),
+                    _ => self.local.position_at_speed(speed),
                 },
                 playing,
                 // `Playback` keeps reading `Playing` through a load so the
@@ -5042,6 +5064,9 @@ impl App {
             self.evict_stale_pages();
         } else {
             self.eviction_owed = true;
+        }
+        if self.last_pitch_memory_save.elapsed() >= Duration::from_secs(2) {
+            self.save_pitch_memory();
         }
         self.sync_skin(ctx);
         self.retry_lyrics_when_due(Instant::now());
@@ -10592,6 +10617,7 @@ impl App {
         }
         self.history_index = self.history.len() - 1;
         self.show_devices = false;
+        self.show_pitch_tempo = false;
         self.ensure_loaded(page.clone());
         self.retain_table_rows(&page);
         self.evict_stale_pages();
@@ -14236,12 +14262,45 @@ impl App {
                 self.request_lyrics();
             }
             Action::ToggleDevicesPopup => {
+                self.show_pitch_tempo = false;
                 self.show_devices = !self.show_devices;
                 if self.show_devices {
                     self.refresh_devices();
                     // Receivers waiting on the network are invisible to the
                     // Web API, so look for them ourselves.
                     self.backend.send(Command::DiscoverReceivers);
+                }
+            }
+            Action::SetPitchTempo {
+                settings,
+                generation,
+            } => {
+                if matches!(self.target(), Target::Local) {
+                    let previous = self
+                        .pitch_memory
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .edit(generation, settings);
+                    if let Some(previous) = previous
+                        && settings.clamped().speed != previous.speed
+                        && self.local.playback == Playback::Playing
+                    {
+                        self.local.position_ms = self.local.position_at_speed(previous.speed);
+                        self.local.position_at = Some(Instant::now());
+                        if let Some((position, at)) = &mut self.pending_local_position {
+                            *position = position.saturating_add(
+                                (at.elapsed().as_secs_f64() * f64::from(previous.speed) * 10.0)
+                                    as u32,
+                            );
+                            *at = Instant::now();
+                        }
+                    }
+                }
+            }
+            Action::SetPitchTempoPopup(open) => {
+                self.show_pitch_tempo = open;
+                if open {
+                    self.show_devices = false;
                 }
             }
             Action::CheckForUpdates => self.check_for_updates(true),
@@ -14496,13 +14555,15 @@ impl App {
             }
             Action::RestartEngine => {
                 self.save_settings();
-                let config = engine_config(
+                let mut config = engine_config(
                     &self.dirs,
                     &self.settings,
                     self.applied_proxy.clone(),
                     std::sync::Arc::clone(&self.winamp.tap),
                     std::sync::Arc::clone(&self.winamp.eq),
                 );
+                config.pitch_tempo = std::sync::Arc::clone(&self.pitch_tempo);
+                config.pitch_memory = Some(std::sync::Arc::clone(&self.pitch_memory));
                 self.backend.send(Command::RestartEngine(config));
                 if self.local_ready {
                     self.toast(gettext(self.locale, "Restarting local playback"));
@@ -15058,6 +15119,7 @@ impl App {
             && self.user.as_ref().and_then(|user| user.product.as_deref()) == Some("premium")
             && self.dialog.is_none()
             && !self.show_devices
+            && !self.show_pitch_tempo
             && !self.settings.winamp_window
             && self.page() != &Page::Settings
     }
@@ -15909,6 +15971,21 @@ impl App {
     pub fn save_state(&mut self) {
         self.save_settings();
         self.save_session();
+        self.save_pitch_memory();
+    }
+
+    fn save_pitch_memory(&mut self) {
+        self.last_pitch_memory_save = Instant::now();
+        if !self.offline {
+            let save = self
+                .pitch_memory
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take_save();
+            if let Some(save) = save {
+                save.write(&self.files, &self.dirs.pitch_memory_file());
+            }
+        }
     }
 
     /// Write the restorable session: page, recents, resume point, sorts.
@@ -16237,6 +16314,8 @@ pub fn engine_config(
     EngineConfig {
         tap,
         eq,
+        pitch_tempo: crate::pitch_tempo::shared(),
+        pitch_memory: None,
         device_name: settings.device_name.trim().to_string(),
         bitrate_kbps: settings.bitrate,
         normalisation: settings.normalisation,
@@ -26035,7 +26114,15 @@ mod tests {
                 assert!(friends.y0 > 700.0, "in the player bar at {width}");
                 assert!(friends.x1 <= lyrics.x0, "before Lyrics at {width}");
                 assert!(friends.x0 - repeat.x1 >= 10.0, "clear of Repeat at {width}");
+                if let Some(shift) = button("Pitch and tempo") {
+                    assert!(shift.x1 <= friends.x0, "before activity at {width}");
+                    assert!(
+                        shift.x0 - repeat.x1 >= 10.0,
+                        "pitch clear of Repeat at {width}"
+                    );
+                }
             } else {
+                assert!(button("Pitch and tempo").is_none());
                 assert!(shown_at.is_none(), "it stays once shown, gone at {width}");
             }
         }

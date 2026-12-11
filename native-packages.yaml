@@ -46,6 +46,10 @@ nfpm:
     dst: "/usr/share/doc/spotifast/"
     file_info:
       mode: 420
+  - src: "@PAYLOAD@/*-v@VERSION@-@TARGET@/LICENSE-SOUNDTOUCH"
+    dst: "/usr/share/licenses/spotifast/"
+    file_info:
+      mode: 420
   - src: "@PAYLOAD@/*-v@VERSION@-@TARGET@/packaging/applications/*.desktop"
     dst: "/usr/share/applications/"
     file_info:

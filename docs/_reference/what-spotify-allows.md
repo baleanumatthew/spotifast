@@ -258,8 +258,10 @@ The Web API and librespot do not provide these features:
   librespot session which ones and leaves them out of the Podcasts shelf.
 - **Offline listening and downloads.** Spotify's DRM and the project's scope
   rule these out.
-- **Playback speed and crossfade.** librespot supports neither. Spotifast
-  would have to add them to its own audio path.
+- **Crossfade.** librespot does not support it. Spotifast would have to add
+  it to its own audio path. Local pitch and playback speed controls are
+  implemented in Spotifast's audio path with SoundTouch, independently of
+  Spotify's playback controls; other Connect devices cannot be adjusted.
 - **Free-account playback.** Replacing Spotify audio with another source is
   also out of scope. See the
   [contribution guide](https://github.com/crmne/spotifast/blob/main/CONTRIBUTING.md).

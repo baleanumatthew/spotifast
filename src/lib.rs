@@ -43,6 +43,8 @@ pub mod new_releases;
 pub mod notch;
 pub mod opener;
 pub mod paths;
+pub mod pitch_memory;
+pub mod pitch_tempo;
 pub mod player;
 pub mod playlist_cover;
 pub mod power;

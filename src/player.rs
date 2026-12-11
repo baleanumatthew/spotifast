@@ -62,6 +62,10 @@ pub struct EngineConfig {
     pub tap: Arc<AudioTap>,
     /// The equalizer's settings, shared with the window that sets them.
     pub eq: crate::eq::SharedEq,
+    /// Live pitch and speed controls for the current local song.
+    pub pitch_tempo: crate::pitch_tempo::Shared,
+    /// Optional song recall, shared with the app's background persistence.
+    pub pitch_memory: Option<crate::pitch_memory::SharedMemory>,
     /// Proxy used by the Web API client. Librespot only uses the HTTP form.
     pub proxy: crate::settings::ProxyConfig,
     /// The folder a playlist's `spotify:local:` songs play from.
@@ -231,9 +235,14 @@ impl LocalState {
 
     /// The position now, interpolated from the last report while playing.
     pub fn position_now(&self) -> u32 {
+        self.position_at_speed(100.0)
+    }
+
+    /// Interpolate between decoder reports at the local processing speed.
+    pub fn position_at_speed(&self, speed: f32) -> u32 {
         match (self.playback, self.position_at) {
             (Playback::Playing, Some(at)) => {
-                let elapsed = at.elapsed().as_millis() as u32;
+                let elapsed = (at.elapsed().as_secs_f64() * f64::from(speed) * 10.0) as u32;
                 let limit = self
                     .track
                     .as_ref()
@@ -740,6 +749,10 @@ impl Engine {
             ..LocalState::default()
         }));
         let audio = AudioControl::new(config.buffer_ms);
+        let pitch_memory = config
+            .pitch_memory
+            .clone()
+            .map(crate::pitch_memory::Source::new);
         let (sink_builder, volume) = sink_builder(
             config,
             Arc::clone(&state),
@@ -747,8 +760,12 @@ impl Engine {
             &mixer,
             Arc::clone(&normalisation_factor),
             Arc::clone(&audio),
+            pitch_memory.clone(),
         );
         let player = Player::new(player_config, session.clone(), volume, sink_builder);
+        if let Some(memory) = &pitch_memory {
+            memory.subscribe(player.get_player_event_channel());
+        }
         let events = player.get_player_event_channel();
         let watch = Arc::default();
         tokio::spawn(run_events(
@@ -757,6 +774,7 @@ impl Engine {
             Arc::clone(notify),
             Arc::clone(&audio),
             Arc::clone(&watch),
+            pitch_memory,
         ));
         Ok(KeptPlayer {
             player,
@@ -1171,12 +1189,14 @@ fn sink_builder(
     mixer: &Arc<dyn Mixer>,
     normalisation: Arc<std::sync::atomic::AtomicU64>,
     audio: Arc<AudioControl>,
+    pitch_memory: Option<Arc<crate::pitch_memory::Source>>,
 ) -> SinkAndVolume {
     let device = config.audio_device.clone();
     let buffer_ms = config.buffer_ms;
     let tap = Arc::clone(&config.tap);
     let eq = Arc::clone(&config.eq);
     let notify_device = Arc::clone(&notify);
+    let pitch_tempo = Arc::clone(&config.pitch_tempo);
     let report: ErrorHook = Arc::new(move |message: String| {
         let snapshot = {
             let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -1201,15 +1221,11 @@ fn sink_builder(
                 RodioSink::new(device, report, volume, buffer_ms, Arc::clone(&audio))
                     .on_device(saved),
             );
-            Box::new(Tapped::new(
-                sink,
-                audio,
-                tap,
-                ceiling,
-                false,
-                eq,
-                normalisation,
-            )) as Box<dyn Sink>
+            Box::new(
+                Tapped::new(sink, audio, tap, ceiling, false, eq, normalisation)
+                    .with_pitch_tempo(pitch_tempo)
+                    .with_pitch_memory(pitch_memory),
+            ) as Box<dyn Sink>
         }),
         Box::new(NoOpVolume),
     )
@@ -1247,6 +1263,7 @@ async fn run_events(
     notify: Notify,
     audio: Arc<AudioControl>,
     watch: Arc<Mutex<Watch>>,
+    pitch_memory: Option<Arc<crate::pitch_memory::Source>>,
 ) {
     let mut play_request_id = None;
     loop {
@@ -1296,6 +1313,11 @@ async fn run_events(
             && current != incoming
         {
             continue;
+        }
+        if let Some(memory) = &pitch_memory
+            && let PlayerEvent::TrackChanged { audio_item } = &event
+        {
+            memory.announced(audio_item);
         }
         audio.handle_player_event(&event);
         let (snapshot, stalled) = {
@@ -2312,6 +2334,20 @@ mod tests {
     }
 
     #[test]
+    fn local_pitch_tempo_speed_scales_position_between_decoder_reports() {
+        let mut state = LocalState {
+            playback: Playback::Playing,
+            position_ms: 5_000,
+            position_at: Some(Instant::now() - Duration::from_secs(2)),
+            ..LocalState::default()
+        };
+        assert!((6_000..6_100).contains(&state.position_at_speed(50.0)));
+        assert!((9_000..9_100).contains(&state.position_at_speed(200.0)));
+        state.playback = Playback::Paused;
+        assert_eq!(state.position_at_speed(200.0), 5_000);
+    }
+
+    #[test]
     fn loading_keeps_a_playing_state_visible() {
         let mut state = LocalState {
             playback: Playback::Playing,
@@ -2519,6 +2555,8 @@ mod tests {
             buffer_ms: crate::sink::DEFAULT_BUFFER_MS,
             tap: AudioTap::new(),
             eq: crate::eq::shared(),
+            pitch_tempo: crate::pitch_tempo::shared(),
+            pitch_memory: None,
             device_name: "Spotifast".into(),
             bitrate_kbps: 320,
             normalisation: false,
@@ -2898,6 +2936,11 @@ mod tests {
             connected: true,
             ..LocalState::default()
         }));
+        let parameters = crate::pitch_tempo::shared();
+        let memory = Arc::new(Mutex::new(crate::pitch_memory::Memory::new(Arc::clone(
+            &parameters,
+        ))));
+        let pitch_source = crate::pitch_memory::Source::new(Arc::clone(&memory));
         let watch: Arc<Mutex<Watch>> = Arc::default();
         let seen: Arc<Mutex<Vec<Option<LocalState>>>> = Arc::default();
         let record = Arc::clone(&seen);
@@ -2912,6 +2955,7 @@ mod tests {
             notify,
             AudioControl::new(200),
             Arc::clone(&watch),
+            Some(pitch_source),
         ));
         let send = |event| sender.send(event).unwrap();
         send(PlayerEvent::PlayRequestIdChanged { play_request_id: 1 });
@@ -2928,6 +2972,15 @@ mod tests {
             track_id: uri(),
             position_ms: 0,
         });
+        tokio::task::yield_now().await;
+        let (_, generation, ready) = lock(&memory).view(Some(&uri().to_uri()));
+        assert!(ready, "song memory sees the same track as the watchdog");
+        let adjusted = crate::pitch_tempo::Settings {
+            semitones: 2.0,
+            cents: 12.5,
+            speed: 95.0,
+        };
+        assert!(lock(&memory).edit(generation, adjusted).is_some());
         for second in 1..=3 {
             tokio::time::sleep(Duration::from_secs(1)).await;
             send(PlayerEvent::PositionChanged {
@@ -2945,6 +2998,11 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(3)).await;
         let stalls = lock(&seen).iter().filter(|event| event.is_none()).count();
         assert_eq!(stalls, 1, "the engine says once that it stalled");
+        assert_eq!(
+            *lock(&parameters),
+            adjusted,
+            "stall detection preserves tuning"
+        );
         {
             let held = lock(&state);
             assert_eq!(held.playback, Playback::Playing);
@@ -2985,6 +3043,11 @@ mod tests {
         let last = shown.last().unwrap();
         assert_eq!((last.position_ms, last.loading), (3_000, false));
         assert_eq!(lock(&watch).reloading, None);
+        assert_eq!(
+            *lock(&parameters),
+            adjusted,
+            "the event loop keeps the addon live"
+        );
     }
 
     /// A track that was playing or paused is remembered with its position;

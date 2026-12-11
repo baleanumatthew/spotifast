@@ -3,9 +3,9 @@
 
     python packaging/windows/build-msi.py PAYLOAD PACKAGE VERSION ARCH [NAME=VALUE ...]
 
-PAYLOAD is a folder holding spotifast.exe, README.md, LICENSE and
-spotifast-installer.txt; PACKAGE is the .msi to write; VERSION is the
-release (1.2.3, or 1.2.3-rc1); ARCH is amd64 or arm64. native-packages runs
+PAYLOAD is a folder holding spotifast.exe, README.md, LICENSE,
+LICENSE-SOUNDTOUCH and spotifast-installer.txt; PACKAGE is the .msi to write;
+VERSION is the release (1.2.3, or 1.2.3-rc1); ARCH is amd64 or arm64. native-packages runs
 it this way for the windows-* targets in native-packages.yaml. NAME=VALUE
 pairs override the package's identity, which only test-msi.py does.
 
@@ -32,7 +32,7 @@ ACTIONS = ("running-copy.c", "update-leftovers.c")
 EXTENSIONS = (f"WixToolset.UI.wixext/{WIX}", f"WixToolset.Util.wixext/{WIX}")
 # native-packages architecture: WiX -arch value and PE machine type.
 ARCHES = {"amd64": ("x64", 0x8664), "arm64": ("arm64", 0xAA64)}
-PAYLOAD = ("spotifast.exe", "README.md", "LICENSE", "spotifast-installer.txt")
+PAYLOAD = ("spotifast.exe", "README.md", "LICENSE", "LICENSE-SOUNDTOUCH", "spotifast-installer.txt")
 # Variables the build sets itself; the identity ones come from NAME=VALUE.
 BUILT = {"Version", "Payload", "CustomActions", "LicenseRtf", "Icon"}
 

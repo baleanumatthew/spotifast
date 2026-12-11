@@ -28,6 +28,7 @@ modules:
       - install -Dm644 packaging/icons/*.svg /app/share/icons/hicolor/scalable/apps/rocks.spotifast.Spotifast.svg
       - install -Dm644 packaging/flatpak/rocks.spotifast.Spotifast.metainfo.xml /app/share/metainfo/rocks.spotifast.Spotifast.metainfo.xml
       - install -Dm644 LICENSE /app/share/licenses/spotifast/LICENSE
+      - if test -f LICENSE-SOUNDTOUCH; then install -Dm644 LICENSE-SOUNDTOUCH /app/share/licenses/spotifast/LICENSE-SOUNDTOUCH; fi
     sources:
       - type: dir
         path: built

@@ -964,7 +964,7 @@ fn demo_friends() -> Vec<crate::session_reads::FriendActivity> {
 /// Applies `--demo-page` and `--demo-show`.
 /// Makes the displayed song this computer's playback, with that song's own
 /// metadata, so the player bar draws the same as without it.
-#[cfg(feature = "demo")]
+#[cfg(any(test, feature = "demo"))]
 fn play_here(app: &mut App) {
     app.local_ready = true;
     let now = app.now_playing();
@@ -1373,6 +1373,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.show_friends_panel = true;
                 app.friends = Loadable::Loaded(demo_friends());
             }
+            "pitch-tempo" | "pitch-tempo-local" => {
+                play_here(app);
+                app.local.playback = crate::player::Playback::Paused;
+                app.show_pitch_tempo = surface == "pitch-tempo";
+            }
+            "pitch-tempo-remote" => app.show_pitch_tempo = true,
             "playing-next" => {
                 app.show_queue_panel = true;
                 if let Loadable::Loaded(queue) = &app.queue {
@@ -2400,6 +2406,136 @@ mod tests {
                 panic!("missing {label:?} with role {role:?} among {named:?}")
             })
             .0
+    }
+
+    #[test]
+    fn pitch_tempo_popup_adjusts_local_audio_without_moving_controls() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+
+        let (ctx, mut app) = accessible_app("pitch-tempo");
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Playing;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let before = accessible_frame(&ctx, &mut app, vec![]);
+        let labels = [
+            "Lyrics",
+            "Queue",
+            "Connect to a device",
+            "Mute",
+            "Pause",
+            "Next",
+        ];
+        let bounds: Vec<_> = labels
+            .iter()
+            .map(|label| {
+                let id = accessible_node(&before, label, Role::Button);
+                before
+                    .nodes
+                    .iter()
+                    .find(|(node_id, _)| *node_id == id)
+                    .unwrap()
+                    .1
+                    .bounds()
+                    .unwrap()
+            })
+            .collect();
+        let open = accessible_node(&before, "Pitch and tempo", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(open, AccessibleAction::Click, None)],
+        );
+        assert!(app.show_pitch_tempo);
+        accessible_frame(&ctx, &mut app, vec![]);
+        let shown = accessible_frame(&ctx, &mut app, vec![]);
+        for (label, expected) in labels.iter().zip(bounds) {
+            let id = accessible_node(&shown, label, Role::Button);
+            let actual = shown
+                .nodes
+                .iter()
+                .find(|(node_id, _)| *node_id == id)
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap();
+            assert_eq!(actual, expected, "{label} moved when the popup opened");
+        }
+        for label in ["Pitch (semitones)", "Pitch (cents)", "Playback speed (%)"] {
+            let slider = accessible_node(&shown, label, Role::Slider);
+            let bounds = shown
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == slider)
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap();
+            assert!(
+                bounds.width() >= 300.0,
+                "{label} needs a long fine-control slider: {bounds:?}"
+            );
+        }
+        let plus = accessible_node(&shown, "Pitch (cents): +1", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(plus, AccessibleAction::Click, None)],
+        );
+        assert_eq!(app.pitch_tempo.lock().unwrap().cents, 1.0);
+        let shown = accessible_frame(&ctx, &mut app, vec![]);
+        let reset = accessible_node(&shown, "Reset", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(reset, AccessibleAction::Click, None)],
+        );
+        assert_eq!(
+            *app.pitch_tempo.lock().unwrap(),
+            crate::pitch_tempo::Settings::default()
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        assert!(!app.show_pitch_tempo);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn pitch_tempo_popup_disables_controls_for_remote_devices() {
+        use egui::accesskit::Role;
+
+        let (ctx, mut app) = accessible_app("pitch-tempo-remote");
+        app.local.playback = crate::player::Playback::Stopped;
+        assert!(matches!(app.target(), crate::app::Target::Remote(_)));
+        app.show_pitch_tempo = true;
+        accessible_frame(&ctx, &mut app, vec![]);
+        accessible_frame(&ctx, &mut app, vec![]);
+        let shown = accessible_frame(&ctx, &mut app, vec![]);
+        // Repeated frames must not grow the disabled popup off the screen.
+        for _ in 0..20 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        let bounds = egui::AreaState::load(&ctx, egui::Id::unique("pitch-tempo-popup"))
+            .unwrap()
+            .rect();
+        assert!(bounds.height() < 400.0, "popup grew vertically: {bounds:?}");
+        assert!(
+            bounds.width() < 600.0,
+            "popup grew horizontally: {bounds:?}"
+        );
+        let slider = accessible_node(&shown, "Playback speed (%)", Role::Slider);
+        assert!(
+            shown
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == slider)
+                .unwrap()
+                .1
+                .is_disabled()
+        );
+        app.backend.shutdown();
     }
 
     fn accessible_action(

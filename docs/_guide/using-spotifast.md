@@ -5,6 +5,61 @@ description: Play music, arrange playlists, find lyrics, and make Spotifast your
 nav_order: 3
 ---
 
+## Pitch and tempo
+
+Choose the music-note button in the main player bar to open **Pitch and tempo**.
+The button hides in narrow windows to keep the existing playback controls
+in place. The first slider changes pitch by up to twelve semitones in either direction. The second adds up to one hundred
+cents in either direction (one hundred cents is a semitone). Their values
+are combined. The third changes playback speed from 50% to 200% without
+changing pitch.
+
+Drag the wide sliders for fine adjustments, or edit their numeric values.
+The minus and plus buttons snap to the next whole semitone, cent, or
+percentage point. **Reset** restores the original pitch and 100% speed. Changes take effect during playback, after
+the small amount of audio already queued. Defaults bypass processing.
+Adjusted audio is fed to the output and analyzer in chunks of at most 5 ms,
+keeping the playback queue short and the visualization moving smoothly.
+
+These controls use native SoundTouch processing, the same algorithm family
+as [Shiftwave](https://github.com/baleanumatthew/shiftwave). They work with
+the built-in player on this computer, not Soloist or another Connect device.
+They do not change audio files or make additional network requests. Spotify's
+reported playback position can lag when playback speed differs from 100%.
+
+### Automatic song memory
+
+Each song starts with its own remembered parameters, or the original pitch
+and 100% speed if it has none. Changing songs never carries the previous
+song's adjustment into the next one. The controls briefly disable while a
+new song loads, until the player has selected it.
+
+There is no Save button. A deliberate adjustment becomes evidence after
+30 seconds of playback without another edit (half the adjusted playback
+duration for shorter songs, with a minimum of one second). Paused time, failed output and audio discarded during a track handoff do not
+count. Each play contributes at most one choice, even if you adjust it many
+times. The last settled choice in that play replaces its earlier choice.
+
+The first settled choice can be recalled on the next play. After that, the
+most-used choice among the last five deliberately adjusted plays wins;
+ties keep the existing favorite. One experiment cannot replace an established
+favorite, but repeated new choices can. Simply listening to an automatic
+recall does not vote for it again. Equivalent semitone/cents combinations
+count as the same pitch.
+
+**Reset** restores the current play to the original pitch and speed. Defaults
+can become the remembered preference through the same learning rule; Reset
+does not immediately erase a well-used favorite.
+
+Memory survives app restarts. Up to 5,000 songs are kept, with the least
+recently used entries removed first. Songs are keyed by their playback URI,
+so different releases and local-file entries remain separate. The versioned
+`pitch-tempo.json` file lives beside `session.json` in the app's state folder.
+It stores song identifiers, parameters and a small preference history, not
+audio or credentials. Writes are atomic and run in the background. The app
+uses its normal private-file access; this file is not encrypted and programs
+running as your OS account can read it. Spotifast does not upload or sync it.
+
 ## Middle-click autoscroll
 
 On Windows, since 0.8.0, and on Linux once turned on, middle-click anywhere

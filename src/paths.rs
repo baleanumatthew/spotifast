@@ -155,6 +155,11 @@ impl AppDirs {
         self.state.join("session.json")
     }
 
+    /// Learned song-specific pitch/tempo parameters and bounded preference evidence.
+    pub fn pitch_memory_file(&self) -> PathBuf {
+        self.state.join("pitch-tempo.json")
+    }
+
     /// What was played here, which Spotify never hears about and so
     /// cannot tell us later. See [`crate::history`].
     pub fn history_file(&self) -> PathBuf {

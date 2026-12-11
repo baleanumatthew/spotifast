@@ -32,7 +32,7 @@ def payload(root):
     (root / "target/release").mkdir(parents=True)
     for name in ["spotifast", "target/release/spotifast"]:
         shutil.copyfile(shutil.which("true"), root / name)
-    for name in ["LICENSE", "README.md"]:
+    for name in ["LICENSE", "LICENSE-SOUNDTOUCH", "README.md"]:
         shutil.copyfile(ROOT / name, root / name)
     shutil.copytree(ROOT / "contrib/omarchy", root / "contrib/omarchy")
     (root / "packaging/flatpak").mkdir()

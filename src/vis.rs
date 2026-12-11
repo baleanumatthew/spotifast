@@ -204,6 +204,7 @@ pub struct Tapped {
     control: Arc<crate::sink::AudioControl>,
     tap: Arc<AudioTap>,
     eq: crate::eq::Processor,
+    pitch_tempo: Option<crate::pitch_tempo::Processor>,
     /// Player volume, used to calculate the limiter ceiling.
     volume: Box<dyn VolumeGetter + Send>,
     /// Whether this wrapper applies volume after the tap. Otherwise the inner
@@ -217,6 +218,11 @@ pub struct Tapped {
 }
 
 impl Tapped {
+    /// SoundTouch emits long bursts. The existing sink limits queued packets,
+    /// so bound their duration to keep adjustments responsive and feed the tap
+    /// at the sink's playback pace rather than advancing it by a whole burst.
+    const SHIFT_CHUNK_SAMPLES: usize = SAMPLE_RATE as usize / 200 * NUM_CHANNELS as usize;
+
     pub fn new(
         inner: Box<dyn Sink>,
         control: Arc<crate::sink::AudioControl>,
@@ -231,10 +237,67 @@ impl Tapped {
             control,
             tap,
             eq: crate::eq::Processor::new(eq),
+            pitch_tempo: None,
             volume,
             applies_volume,
             limiter: crate::limiter::Limiter::new(f64::from(SAMPLE_RATE)),
             normalisation,
+        }
+    }
+
+    pub fn with_pitch_tempo(mut self, settings: crate::pitch_tempo::Shared) -> Self {
+        self.pitch_tempo = Some(crate::pitch_tempo::Processor::new(settings));
+        self
+    }
+
+    pub fn with_pitch_memory(mut self, memory: Option<Arc<crate::pitch_memory::Source>>) -> Self {
+        if let Some(memory) = memory
+            && let Some(processor) = self.pitch_tempo.take()
+        {
+            self.pitch_tempo = Some(processor.with_memory(memory));
+        }
+        self
+    }
+
+    fn write_shifted(&mut self, samples: &[f64], converter: &mut Converter) -> SinkResult<()> {
+        for chunk in samples.chunks(Self::SHIFT_CHUNK_SAMPLES) {
+            let mut chunk = chunk.to_vec();
+            self.prepare_output(&mut chunk);
+            let count = chunk.len();
+            let learn = !self.control.waiting_for_track();
+            self.inner.write(AudioPacket::Samples(chunk), converter)?;
+            if learn
+                && !self.control.waiting_for_track()
+                && let Some(processor) = &self.pitch_tempo
+            {
+                processor.heard(count);
+            }
+        }
+        Ok(())
+    }
+    fn prepare_output(&mut self, samples: &mut [f64]) {
+        self.eq.process(samples);
+        // Post-EQ, pre-volume, pre-normalisation: the equalizer
+        // shapes what the bars show; the volume knob and the
+        // loudness housekeeping never move them.
+        let factor = f64::from_bits(
+            self.normalisation
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        let restore = if factor > 0.05 && factor < 20.0 {
+            (1.0 / factor).clamp(0.125, 8.0) as f32
+        } else {
+            1.0
+        };
+        self.tap.push(samples, restore);
+        let attenuation = self.volume.attenuation_factor();
+        if self.applies_volume {
+            for sample in &mut *samples {
+                *sample *= attenuation;
+            }
+        }
+        if let Some(full_scale) = full_scale(attenuation, self.applies_volume) {
+            self.limiter.process(samples, full_scale);
         }
     }
 }
@@ -260,46 +323,56 @@ impl Sink for Tapped {
     }
 
     fn stop(&mut self) -> SinkResult<()> {
+        if let Some(processor) = &mut self.pitch_tempo {
+            let mut tail = Vec::new();
+            processor.flush(&mut tail);
+            processor.reset();
+            if !tail.is_empty() {
+                // A disappearing device must still be stopped. Librespot
+                // treats a failed stop as fatal, unlike a failed write.
+                if let Err(error) = self.write_shifted(&tail, &mut Converter::new(None)) {
+                    log::debug!("could not drain pitch and tempo audio: {error}");
+                }
+            }
+        }
         self.tap.clear();
         self.inner.stop()
     }
 
     fn write(&mut self, packet: AudioPacket, converter: &mut Converter) -> SinkResult<()> {
         if self.control.take_processing_reset() {
+            if let Some(processor) = &mut self.pitch_tempo {
+                processor.reset();
+            }
             self.eq.reset();
             self.limiter = crate::limiter::Limiter::new(f64::from(SAMPLE_RATE));
             self.tap.clear();
         }
         let packet = match packet {
             AudioPacket::Samples(mut samples) => {
-                self.eq.process(&mut samples);
-                // Post-EQ, pre-volume, pre-normalisation: the equalizer
-                // shapes what the bars show; the volume knob and the
-                // loudness housekeeping never move them.
-                let factor = f64::from_bits(
-                    self.normalisation
-                        .load(std::sync::atomic::Ordering::Relaxed),
-                );
-                let restore = if factor > 0.05 && factor < 20.0 {
-                    (1.0 / factor).clamp(0.125, 8.0) as f32
-                } else {
-                    1.0
-                };
-                self.tap.push(&samples, restore);
-                let attenuation = self.volume.attenuation_factor();
-                if self.applies_volume {
-                    for sample in &mut samples {
-                        *sample *= attenuation;
-                    }
+                if let Some(processor) = &mut self.pitch_tempo
+                    && processor.process(&mut samples)
+                {
+                    return self.write_shifted(&samples, converter);
                 }
-                if let Some(full_scale) = full_scale(attenuation, self.applies_volume) {
-                    self.limiter.process(&mut samples, full_scale);
-                }
+                self.prepare_output(&mut samples);
                 AudioPacket::Samples(samples)
             }
             raw => raw,
         };
-        self.inner.write(packet, converter)
+        let count = match &packet {
+            AudioPacket::Samples(samples) => samples.len(),
+            _ => 0,
+        };
+        let learn = !self.control.waiting_for_track();
+        self.inner.write(packet, converter)?;
+        if learn
+            && !self.control.waiting_for_track()
+            && let Some(processor) = &self.pitch_tempo
+        {
+            processor.heard(count);
+        }
+        Ok(())
     }
 }
 
@@ -757,6 +830,141 @@ mod tests {
                 &mut Converter::new(None),
             )
             .unwrap();
+    }
+
+    #[test]
+    fn shifted_packets_bound_queue_latency_and_advance_the_tap_per_chunk() {
+        struct ObservedSink {
+            packets: Arc<Mutex<Vec<usize>>>,
+            tap: Arc<AudioTap>,
+        }
+        impl Sink for ObservedSink {
+            fn start(&mut self) -> SinkResult<()> {
+                Ok(())
+            }
+            fn stop(&mut self) -> SinkResult<()> {
+                Ok(())
+            }
+            fn write(&mut self, packet: AudioPacket, _: &mut Converter) -> SinkResult<()> {
+                let samples = packet.samples().unwrap();
+                self.packets.lock().unwrap().push(samples.len());
+                // The tap must show this chunk, not the end of the entire
+                // SoundTouch burst before the sink has played through it.
+                let fed = self.packets.lock().unwrap().iter().sum::<usize>() / 2;
+                assert_eq!(self.tap.samples.lock().unwrap().len(), fed.min(KEPT));
+                Ok(())
+            }
+        }
+        for settings in [
+            crate::pitch_tempo::Settings::default(),
+            crate::pitch_tempo::Settings {
+                speed: 50.0,
+                ..Default::default()
+            },
+            crate::pitch_tempo::Settings {
+                cents: 25.0,
+                ..Default::default()
+            },
+            crate::pitch_tempo::Settings {
+                speed: 200.0,
+                ..Default::default()
+            },
+        ] {
+            let shared = crate::pitch_tempo::shared();
+            *shared.lock().unwrap() = settings;
+            let (tapped, _) = recorded_tap(
+                crate::sink::AudioControl::new(crate::sink::DEFAULT_BUFFER_MS),
+                crate::eq::shared(),
+            );
+            let mut tapped = tapped.with_pitch_tempo(shared);
+            let packets = Arc::new(Mutex::new(Vec::new()));
+            tapped.inner = Box::new(ObservedSink {
+                packets: Arc::clone(&packets),
+                tap: Arc::clone(&tapped.tap),
+            });
+            let input: Vec<_> = (0..SAMPLE_RATE as usize)
+                .flat_map(|frame| [0.1 + frame as f64 / f64::from(SAMPLE_RATE) * 0.1; 2])
+                .collect();
+            tapped
+                .write(AudioPacket::Samples(input), &mut Converter::new(None))
+                .unwrap();
+            tapped.stop().unwrap();
+            let packets = packets.lock().unwrap();
+            if settings == crate::pitch_tempo::Settings::default() {
+                assert_eq!(&*packets, &[SAMPLE_RATE as usize * 2]);
+            } else {
+                assert!(packets.len() > 1);
+                assert!(
+                    packets
+                        .iter()
+                        .all(|size| *size <= Tapped::SHIFT_CHUNK_SAMPLES && size % 2 == 0)
+                );
+                let expected =
+                    (f64::from(SAMPLE_RATE) * 2.0 * 100.0 / f64::from(settings.speed)) as usize;
+                assert!(packets.iter().sum::<usize>().abs_diff(expected) < 32);
+            }
+        }
+    }
+
+    #[test]
+    fn pitch_tempo_stop_drains_the_buffered_tail_once() {
+        let settings = crate::pitch_tempo::shared();
+        settings.lock().unwrap().speed = 150.0;
+        let (tapped, recorded) = recorded_tap(
+            crate::sink::AudioControl::new(crate::sink::DEFAULT_BUFFER_MS),
+            crate::eq::shared(),
+        );
+        let mut tapped = tapped.with_pitch_tempo(settings);
+        // Pause/stop must not lose the stretcher's final buffered samples.
+        tapped
+            .write(
+                AudioPacket::Samples(vec![0.1; SAMPLE_RATE as usize * 2]),
+                &mut Converter::new(None),
+            )
+            .unwrap();
+        tapped.stop().unwrap();
+        let length = recorded.lock().unwrap().len();
+        assert!(length.abs_diff((f64::from(SAMPLE_RATE) * 2.0 / 1.5) as usize) < 32);
+        tapped.stop().unwrap();
+        assert_eq!(recorded.lock().unwrap().len(), length);
+    }
+
+    #[test]
+    fn pitch_tempo_tail_failure_still_stops_the_sink() {
+        use std::sync::atomic::Ordering;
+
+        struct DisconnectedSink(Arc<std::sync::atomic::AtomicUsize>);
+        impl Sink for DisconnectedSink {
+            fn start(&mut self) -> SinkResult<()> {
+                Ok(())
+            }
+            fn stop(&mut self) -> SinkResult<()> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+            fn write(&mut self, _: AudioPacket, _: &mut Converter) -> SinkResult<()> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Err(librespot_playback::audio_backend::SinkError::OnWrite(
+                    "device disconnected".into(),
+                ))
+            }
+        }
+        let settings = crate::pitch_tempo::shared();
+        settings.lock().unwrap().speed = 150.0;
+        let (tapped, _) = recorded_tap(
+            crate::sink::AudioControl::new(crate::sink::DEFAULT_BUFFER_MS),
+            crate::eq::shared(),
+        );
+        let mut tapped = tapped.with_pitch_tempo(settings);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tapped.inner = Box::new(DisconnectedSink(Arc::clone(&calls)));
+        tapped
+            .pitch_tempo
+            .as_mut()
+            .unwrap()
+            .process(&mut vec![0.1; 1024]);
+        tapped.stop().unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 
     #[test]

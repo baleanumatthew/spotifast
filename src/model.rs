@@ -1399,6 +1399,11 @@ pub enum Action {
     PauseLyricsFollow,
     RetryLyrics,
     ToggleDevicesPopup,
+    SetPitchTempoPopup(bool),
+    SetPitchTempo {
+        settings: crate::pitch_tempo::Settings,
+        generation: u64,
+    },
     /// Ask GitHub for the latest release and report the result to the user.
     CheckForUpdates,
     ShowUpdate,

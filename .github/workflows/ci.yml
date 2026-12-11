@@ -231,7 +231,7 @@ jobs:
           $target, $id = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64-pc-windows-msvc', 'windows-arm64' } else { 'x86_64-pc-windows-msvc', 'windows-amd64' }
           $payload = "dist\msi-input-$target"
           New-Item -ItemType Directory -Force $payload | Out-Null
-          Copy-Item target\debug\spotifast.exe, README.md, LICENSE, packaging\windows\spotifast-installer.txt $payload
+          Copy-Item target\debug\spotifast.exe, README.md, LICENSE, LICENSE-SOUNDTOUCH, packaging\windows\spotifast-installer.txt $payload
           native-packages build --version $version --target $id --defer-recipes --output "$env:RUNNER_TEMP\spotifast-msi-check"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

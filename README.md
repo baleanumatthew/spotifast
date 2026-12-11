@@ -115,6 +115,12 @@ both using your computer's protected storage. See
 [Getting started](https://spotifast.rocks/getting-started/) for the full walkthrough
 and [How it connects](https://spotifast.rocks/how-it-connects/) for the details.
 
+The music-note button in the main player bar opens **Pitch and tempo**.
+It hides in narrow windows to keep the existing playback controls in place. Adjust pitch in semitones and cents, or playback speed from 50% to
+200% while preserving pitch. The built-in player remembers settled adjustments per song across restarts.
+Brief experiments stay temporary instead of replacing a well-used favorite;
+new songs start unmodified. No Save button or additional network access is needed.
+
 ## The Winamp mini player
 
 A classic look for your music, with Winamp 2 `.wsz` and Windows Media Player `.wmz` skins, an equalizer,

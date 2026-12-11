@@ -201,13 +201,13 @@ Build the single binary with Rust 1.98 or newer:
 cargo install --git https://github.com/crmne/spotifast --locked
 ```
 
-MilkDrop uses libprojectM, which is built from source. This needs CMake, a C++
-compiler, and libclang. To build without MilkDrop or those tools, add
-`--no-default-features`. This also leaves out native Soloist audio capture on
-Mac and Windows. To keep that capture without MilkDrop, add
-`--no-default-features --features soloist-native-audio` (a C++ compiler is
-still needed). On Linux, you also need the development packages for
-ALSA and PipeWire, and the windowing libraries. On Arch:
+Pitch and tempo processing uses bundled SoundTouch, requiring a C++ compiler
+and libclang. MilkDrop also builds libprojectM from source and needs CMake.
+To build without MilkDrop, add `--no-default-features`. This also leaves out
+native Soloist audio capture on Mac and Windows. To keep that capture without
+MilkDrop, add `--no-default-features --features soloist-native-audio`.
+SoundTouch still requires the compiler and libclang. On Linux, you also need
+the development packages for ALSA and PipeWire, and the windowing libraries. On Arch:
 
 ```bash
 sudo pacman -S --needed alsa-lib pipewire libxkbcommon wayland cmake clang

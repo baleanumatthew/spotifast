@@ -190,6 +190,10 @@
                 '';
 
               postInstall =
+                ''
+                  install -Dm644 LICENSE-SOUNDTOUCH $out/share/licenses/spotifast/LICENSE-SOUNDTOUCH
+                ''
+                +
                 pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
                   install -Dm644 packaging/applications/spotifast.desktop \
                     $out/share/applications/spotifast.desktop
@@ -203,6 +207,7 @@
                 + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
                   app="$out/Applications/Spotifast.app/Contents"
                   mkdir -p "$app/MacOS" "$app/Resources"
+                  cp LICENSE-SOUNDTOUCH "$app/Resources/"
                   executable=Spotifast
                   identifier=rocks.spotifast.Spotifast
                   cp "$out/bin/spotifast" "$app/MacOS/$executable"

@@ -69,6 +69,7 @@ package() {
 
   install -Dm755 "target/release/spotifast" "${pkgdir}/usr/bin/spotifast"
   install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "LICENSE-SOUNDTOUCH" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-SOUNDTOUCH"
   install -Dm644 "README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
   install -Dm644 "packaging/applications/spotifast.desktop" \
     "${pkgdir}/usr/share/applications/spotifast.desktop"

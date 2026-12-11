@@ -54,7 +54,7 @@ INNO_KEY = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{INNO_APP_ID}_
 LINK_COMMAND = rf"Software\Classes\{SCHEME}\shell\open\command"
 OWN_LINK_COMMAND = rf"Software\Classes\{IDENTITY}.spotify\shell\open\command"
 FIRST, SECOND = "1.0.0", "1.0.1"
-FILES = {"spotifast.exe", "README.md", "LICENSE", "spotifast-installer.txt"}
+FILES = {"spotifast.exe", "README.md", "LICENSE", "LICENSE-SOUNDTOUCH", "spotifast-installer.txt"}
 
 PAYLOAD_SOURCE = r"""
 #include <stdio.h>
@@ -113,7 +113,7 @@ END
     payload = folder / "payload"
     payload.mkdir()
     shutil.copy2(folder / "spotifast.exe", payload)
-    for name in ("README.md", "LICENSE"):
+    for name in ("README.md", "LICENSE", "LICENSE-SOUNDTOUCH"):
         shutil.copy2(REPO / name, payload)
     shutil.copy2(HERE / "spotifast-installer.txt", payload)
     return payload

@@ -818,13 +818,12 @@ const HEADER_GAP: f32 = 12.0;
 /// A heading's title, as `song_columns` names it; `None` for a column
 /// without one, or whose heading is a glyph.
 fn column_title(locale: Locale, key: &str) -> Option<Cow<'static, str>> {
-    let heading = |text| pgettext(locale, "column heading", text);
     match key {
-        column::TITLE => Some(heading("TITLE")),
-        column::ALBUM => Some(heading("ALBUM")),
-        column::ADDED_BY => Some(heading("ADDED BY")),
-        column::ADDED => Some(heading("DATE ADDED")),
-        column::PLAYS => Some(heading("PLAYS")),
+        column::TITLE => Some(pgettext(locale, "column heading", "TITLE")),
+        column::ALBUM => Some(pgettext(locale, "column heading", "ALBUM")),
+        column::ADDED_BY => Some(pgettext(locale, "column heading", "ADDED BY")),
+        column::ADDED => Some(pgettext(locale, "column heading", "DATE ADDED")),
+        column::PLAYS => Some(pgettext(locale, "column heading", "PLAYS")),
         _ => None,
     }
 }

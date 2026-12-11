@@ -177,6 +177,10 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "fla
 # build aborts on panic, so it is left out. rodio supplies the mixer and the
 # queue only; fastframe-audio below owns the device stream.
 rodio = { version = "0.21", default-features = false }
+# Independent realtime pitch/tempo processing, using the native SoundTouch
+# algorithm family used by Shiftwave. Bundled builds keep the same audio
+# processing on all platforms without a system SoundTouch installation.
+soundtouch = { version = "0.5.4", default-features = false, features = ["bundled"] }
 # `socks` is SOCKS5 proxy support for the Web API, artwork, lyrics, and
 # update checks. HTTP proxies work without it. `system-proxy` reads the OS
 # proxy on macOS and Windows when the mode is System; Linux uses environment

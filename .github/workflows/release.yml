@@ -128,7 +128,7 @@ jobs:
           name="spotifast-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/spotifast" "dist/$name/"
-          cp README.md LICENSE "dist/$name/"
+          cp README.md LICENSE LICENSE-SOUNDTOUCH "dist/$name/"
           cp packaging/spotifast-portable.txt "dist/$name/"
           # Desktop integration for package builds and hand-installs.
           cp --parents packaging/applications/spotifast.desktop packaging/icons/spotifast.svg "dist/$name/"
@@ -235,7 +235,7 @@ jobs:
           name="spotifast-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/spotifast.exe" "dist/$name/"
-          cp README.md LICENSE packaging/spotifast-portable.txt "dist/$name/"
+          cp README.md LICENSE LICENSE-SOUNDTOUCH packaging/spotifast-portable.txt "dist/$name/"
           cd dist
           7z a "$name.zip" "$name"
 
@@ -257,7 +257,7 @@ jobs:
           $version = $env:GITHUB_REF_NAME.TrimStart("v")
           $payload = "dist\msi-input-${{ matrix.target }}"
           New-Item -ItemType Directory -Force $payload | Out-Null
-          $files = "target\${{ matrix.target }}\release\spotifast.exe", "README.md", "LICENSE", "packaging\windows\spotifast-installer.txt"
+          $files = "target\${{ matrix.target }}\release\spotifast.exe", "README.md", "LICENSE", "LICENSE-SOUNDTOUCH", "packaging\windows\spotifast-installer.txt"
           Copy-Item $files $payload
           $packages = "$env:RUNNER_TEMP\windows-packages"
           native-packages build --version $version --target ${{ matrix.package-target }} --defer-recipes --output $packages
@@ -316,7 +316,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mkdir -p dist/macos-input
           bash packaging/macos/bundle.sh universal/spotifast dist/macos-input/Spotifast.app "$version"
-          cp README.md LICENSE dist/macos-input/
+          cp README.md LICENSE LICENSE-SOUNDTOUCH dist/macos-input/
 
       - name: Package, sign and notarize macOS app
         run: |
@@ -388,6 +388,8 @@ jobs:
           curl --fail --location --retry 3 \
             "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz" \
             --output "dist/spotifast-${GITHUB_REF_NAME}-source.tar.gz"
+          python3 packaging/soundtouch-source.py \
+            "dist/spotifast-${GITHUB_REF_NAME}-soundtouch-source.tar.gz"
       - name: Public filenames, updater compatibility and checksums
         run: python3 packaging/release-names.py dist "$GITHUB_REF_NAME"
       - uses: ruby/setup-ruby@v1

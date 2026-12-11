@@ -159,6 +159,7 @@
         <File Id="SpotifastExe" Source="$(Payload)\spotifast.exe" KeyPath="no" />
         <File Id="Readme" Source="$(Payload)\README.md" KeyPath="no" />
         <File Id="License" Source="$(Payload)\LICENSE" KeyPath="no" />
+        <File Id="SoundTouchLicense" Source="$(Payload)\LICENSE-SOUNDTOUCH" KeyPath="no" />
         <!-- Tells the updater a Windows installer put Spotifast here. -->
         <File Id="InstallerMarker" Source="$(Payload)\spotifast-installer.txt" KeyPath="no" />
         <RegistryValue Root="HKCU" Key="$(InstallerKey)" Name="InstallFolder" Type="string"

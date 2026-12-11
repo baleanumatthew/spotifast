@@ -79,6 +79,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "{#Binary}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE-SOUNDTOUCH"; DestDir: "{app}"; Flags: ignoreversion
 Source: "spotifast-installer.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

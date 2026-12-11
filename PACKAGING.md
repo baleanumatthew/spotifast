@@ -144,6 +144,13 @@ with `bash packaging/test-arch-source.sh SOURCE_ARCHIVE VERSION`. It runs the
 recipe's prepare/build/check directory handling with Cargo calls stubbed out;
 it does not replace compilation or native package installation checks.
 
+Pitch and tempo processing links LGPL SoundTouch. Distributions include
+`LICENSE-SOUNDTOUCH`. The release workflow publishes the matching library
+sources beside the app's source archive, using `packaging/soundtouch-source.py`
+to verify the pinned crate checksums. Preserve both source downloads when
+redistributing binaries. Rebuild instructions are in
+`packaging/soundtouch-relink.md`.
+
 To upgrade the tool, change `tool.version` in `native-packages.yaml`, the matching
 immutable workflow reference, and the gem installation pins in the release and
 CI workflows together.
@@ -310,7 +317,8 @@ INSTALLFOLDER="<the app's folder>"` and accepts exit codes 0 and 3010. The packa
 To build it on Windows, install WiX with
 `dotnet tool install --global wix --version 5.0.2` and open a Visual Studio
 developer prompt for the target architecture. Put `spotifast.exe`, `README.md`,
-`LICENSE` and `packaging\windows\spotifast-installer.txt` in a folder, then:
+`LICENSE`, `LICENSE-SOUNDTOUCH` and
+`packaging\windows\spotifast-installer.txt` in a folder, then:
 
 ```powershell
 python packaging\windows\build-msi.py FOLDER dist\spotifast.msi 1.2.3 amd64

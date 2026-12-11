@@ -1127,8 +1127,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleLyricsPanel);
     }
-    // The Listening activity button is the first to go in a narrow window,
-    // so it never crowds the transport.
+    // Preserve the Listening activity button's upstream spacing and cutoff.
     let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
     if left - transport_right >= TRANSPORT_GAP
         && theme::icon_button(
@@ -1148,6 +1147,56 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         app.actions.push(Action::ToggleFriendsPanel);
     }
     stream_badge(app, ui, now, transport_right);
+    pitch_tempo_button(app, ui, now, transport_right);
+}
+
+fn pitch_tempo_button(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    transport_right: f32,
+) {
+    let palette = app.palette;
+    // Keep upstream controls in their existing positions. Add pitch and tempo
+    // only in the remaining gap, hiding it before it crowds the transport.
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
+    if left - transport_right < TRANSPORT_GAP {
+        ui.ctx().data_mut(|data| {
+            data.remove::<Rect>(egui::Id::unique(super::pitch_tempo::BUTTON_RECT_ID));
+        });
+        return;
+    }
+    let settings = if matches!(app.target(), crate::app::Target::Local) {
+        app.pitch_memory
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .view(now.map(|now| now.uri.as_str()))
+            .0
+    } else {
+        crate::pitch_tempo::Settings::default()
+    };
+    let shift = theme::icon_button(
+        ui,
+        Icon::Music,
+        18.0,
+        if app.show_pitch_tempo || settings != crate::pitch_tempo::Settings::default() {
+            palette.accent
+        } else {
+            palette.secondary
+        },
+        palette.text,
+        &gettext(app.locale, "Pitch and tempo"),
+    );
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::unique(super::pitch_tempo::BUTTON_RECT_ID),
+            shift.rect,
+        )
+    });
+    if shift.clicked() {
+        app.actions
+            .push(Action::SetPitchTempoPopup(!app.show_pitch_tempo));
+    }
 }
 
 fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
